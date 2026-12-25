@@ -24,6 +24,7 @@
   "config.eternity_world_map.cave_mode.off": "Off",
   "config.eternity_world_map.cave_mode.manual": "Manual Y",
   "config.eternity_world_map.cave_y": "Cave Slice Y Level",
+  "config.eternity_world_map.cave_depth": "Cave Depth (rock blocks, 0 = all layers)",
   "config.eternity_world_map.entities": "Show Entities Radar",
   "config.eternity_world_map.waypoints_3d": "3D World Waypoints",
   "config.eternity_world_map.death_waypoint": "Auto Death Waypoint",

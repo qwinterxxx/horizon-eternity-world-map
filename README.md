@@ -16,6 +16,7 @@ Zero-overhead native minimap, persistent fullscreen World Map, Cave Mode, 2.5D m
   - Chunk grid overlay, cursor biome & coordinate readout, and right-click context actions (`Teleport Here` sends a standard `/tp <x> <y> <z>` chat command when clicked, `Copy coords`, `Create waypoint`). All passive map, radar, and waypoint rendering stays client-side and read-only with zero external network access.
 - **Cave Mode**
   - Automatic surface/roof detection plus a World Map switcher (`Auto` / `Manual` / `Off` and Y-slice slider `-64..320`), filtering open sky above the cave ceiling so surface terrain never bleeds in.
+  - **Cave Depth** setting: how many blocks of rock to look through below the slice (default 12, `0` = every layer), so lower floors stay hidden.
 - **2.5D Mob & Player Radar**
   - Compact entity diamonds by default; hold `Tab` to show crisp vanilla-accurate multi-layer mob heads (`3D` snouts, beaks, noses, ears, horns, emissive eye overlays, and baby texture sizing) and player skins.
 - **Waypoints**

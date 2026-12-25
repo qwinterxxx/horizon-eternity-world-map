@@ -405,6 +405,7 @@ fn scan_chunk_surface(
                     min_y,
                     effective_top,
                     max_y,
+                    0,
                     |y| chunk.get(lx, y, lz),
                     looks,
                 );
@@ -542,6 +543,7 @@ fn scan_chunk_cave(
     let effective_top = (max_y - 1)
         .min(sections_top_y)
         .min(sections_y + (col_top_sec + 1) * 16 - 1);
+    let max_rock = mod_eternity_world_map::terrain::CAVE_MAX_ROCK.load(Ordering::Relaxed);
     // If every non-air block is strictly below ceiling_y, open sky has no cave roof here.
     if effective_top < ceiling_y && !allow_open_roof {
         return cells;
@@ -573,7 +575,7 @@ fn scan_chunk_cave(
             let wz = chunk.z * 16 + lz;
             let idx = (lz * 16 + lx) as usize;
             if let Some((hy, look, depth)) =
-                scan_cave_column(min_y, ceiling_y, max_y, |y| chunk.get(lx, y, lz), looks)
+                scan_cave_column(min_y, ceiling_y, max_y, max_rock, |y| chunk.get(lx, y, lz), looks)
             {
                 let raw_b = chunk.biome(lx, hy, lz);
                 let bc = biome_colors_of(engine_biomes, raw_b);

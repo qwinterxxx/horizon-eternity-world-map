@@ -228,14 +228,22 @@ pub fn shade_column_pixel(
     [r.round() as u8, g.round() as u8, b.round() as u8, 255]
 }
 
+/// Cave Mode's "Cave Depth" setting (see `scan_cave_column`), read by the scans.
+pub static CAVE_MAX_ROCK: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(DEFAULT_CAVE_MAX_ROCK);
+pub const DEFAULT_CAVE_MAX_ROCK: i32 = 12;
+
 /// Find the visible block Y for a column in Cave Mode starting downward from `ceiling_y`.
 /// First skips any initial ceiling rock until hitting an air pocket, then stops on the
 /// first solid/fluid floor below that pocket. If the column is solid all the way down,
 /// falls back cleanly to a dark bedrock/wall shade so cave corridors stand out sharply.
+///
+/// `max_rock` limits the rock crossed below the slice: a cave deeper than that (a lower floor)
+/// counts as rock. 0 = no limit.
 pub fn scan_cave_column<F>(
     min_y: i32,
     ceiling_y: i32,
     max_y: i32,
+    max_rock: i32,
     mut read_block: F,
     looks: &[BlockLook],
 ) -> Option<(i32, BlockLook, u8)>
@@ -259,6 +267,8 @@ where
         if !in_open_cavity {
             if look.is_air || look.transparent {
                 in_open_cavity = true;
+            } else if max_rock > 0 && start_y - y >= max_rock {
+                break;
             }
         } else if !look.is_air {
             if look.is_water {
@@ -284,7 +294,8 @@ where
     // Column stayed solid roof down to min_y: return flagged solid-pillar look (`transparent=true, !is_foliage`).
     if !top_look.is_air {
         let mut wall = top_look;
-        wall.rgb = [wall.rgb[0] / 3, wall.rgb[1] / 3, wall.rgb[2] / 3];
+        // Rock keeps its own colour, darkened: in the Nether, black hid most of the map.
+        wall.rgb = wall.rgb.map(|c| (u16::from(c) * 2 / 5) as u8);
         wall.tint = TintMode::None;
         wall.is_foliage = false;
         wall.transparent = true;

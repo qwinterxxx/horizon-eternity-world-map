@@ -833,10 +833,13 @@ impl TerrainStore {
             self.get_cave_column(wx + dx, wz + dz)
                 .is_some_and(|c| (c.flags & ColumnCell::FLAG_CAVE) != 0)
         });
+        // Rock keeps its own darkened colour, lighter along the galleries, instead of black.
+        let [r, g, b] = cell.rgb;
         if has_adj_cave {
-            [42, 42, 50, 240]
+            let edge = |c: u8| c.saturating_add(c / 2).saturating_add(8);
+            [edge(r), edge(g), edge(b), 245]
         } else {
-            [10, 10, 14, 155]
+            [r, g, b, 225]
         }
     }
 
