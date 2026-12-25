@@ -319,11 +319,14 @@ fn scan_chunk_surface(
     max_y: i32,
     realistic_colors: bool,
     has_ceiling: bool,
+    roof_height: i32,
 ) -> [ColumnCell; 256] {
     let mut cells = [ColumnCell::default(); 256];
-    let sections_top_y = min_y + (chunk.sections.len() as i32) * 16 - 1;
+    // The sections start at the column's own floor (-64 at most), below the End's and Nether's `min_y`.
+    let sections_y = chunk.min_y();
+    let sections_top_y = sections_y + (chunk.sections.len() as i32) * 16 - 1;
     let start_y = if has_ceiling {
-        (min_y + 120).min(max_y - 1).min(sections_top_y)
+        (min_y + roof_height - 8).min(max_y - 1).min(sections_top_y)
     } else {
         (max_y - 1).min(sections_top_y)
     };
@@ -337,7 +340,7 @@ fn scan_chunk_surface(
         }
         col_top_sec -= 1;
     }
-    let effective_top = start_y.min(min_y + (col_top_sec + 1) * 16 - 1);
+    let effective_top = start_y.min(sections_y + (col_top_sec + 1) * 16 - 1);
 
     for lz in 0..16i32 {
         for lx in 0..16i32 {
@@ -378,11 +381,11 @@ fn scan_chunk_surface(
             let mut y = effective_top;
             let mut water_y: Option<i32> = None;
             while y >= min_y {
-                let sec_idx = ((y - min_y) >> 4) as usize;
+                let sec_idx = ((y - sections_y) >> 4) as usize;
                 if let Some(sec) = chunk.sections.get(sec_idx)
                     && sec.is_uniform(air_id.0)
                 {
-                    y = min_y + ((sec_idx as i32) << 4) - 1;
+                    y = sections_y + ((sec_idx as i32) << 4) - 1;
                     continue;
                 }
                 let st_id = chunk.get(lx, y, lz) as usize;
@@ -471,10 +474,13 @@ fn scan_chunk_cave(
     min_y: i32,
     max_y: i32,
     cave_y: i32,
+    allow_open_roof: bool,
 ) -> [ColumnCell; 256] {
     let mut cells = [ColumnCell::default(); 256];
     let ceiling_y = cave_y.clamp(min_y, max_y - 1);
-    let sections_top_y = min_y + (chunk.sections.len() as i32) * 16 - 1;
+    // The sections start at the column's own floor (-64 at most), below the End's and Nether's `min_y`.
+    let sections_y = chunk.min_y();
+    let sections_top_y = sections_y + (chunk.sections.len() as i32) * 16 - 1;
     let mut col_top_sec = chunk.sections.len() as i32 - 1;
     while col_top_sec > 0 {
         if !chunk.sections[col_top_sec as usize].is_uniform(air_id.0) {
@@ -484,8 +490,7 @@ fn scan_chunk_cave(
     }
     let effective_top = (max_y - 1)
         .min(sections_top_y)
-        .min(min_y + (col_top_sec + 1) * 16 - 1);
-    let allow_open_roof = cave_y >= min_y + 126;
+        .min(sections_y + (col_top_sec + 1) * 16 - 1);
     // If every non-air block is strictly below ceiling_y, open sky has no cave roof here.
     if effective_top < ceiling_y && !allow_open_roof {
         return cells;
@@ -495,11 +500,11 @@ fn scan_chunk_cave(
             let mut has_roof = allow_open_roof;
             let mut ry = effective_top;
             while !has_roof && ry >= ceiling_y {
-                let sec_idx = ((ry - min_y) >> 4) as usize;
+                let sec_idx = ((ry - sections_y) >> 4) as usize;
                 if let Some(sec) = chunk.sections.get(sec_idx)
                     && sec.is_uniform(air_id.0)
                 {
-                    ry = min_y + ((sec_idx as i32) << 4) - 1;
+                    ry = sections_y + ((sec_idx as i32) << 4) - 1;
                     continue;
                 }
                 let st_id = chunk.get(lx, ry, lz) as usize;
@@ -727,7 +732,7 @@ pub fn on_extras_frame(game: &mut Game<'_>) {
         None => (0.0, 64.0, 0.0, 1.62, 0.0, 0.0, false),
     };
     let on_nether_roof =
-        game.world.shape.has_ceiling && valid_player && py >= (game.world.shape.min_y as f64 + 126.0);
+        game.world.shape.has_ceiling && valid_player && py >= f64::from(game.world.shape.min_y + game.world.shape.logical_height - 2);
     // Keep Nether roof in a separate region layer so roof scans never overwrite lower-Nether map data.
     let dim_id = if on_nether_roof {
         format!("{raw_dim_id}#roof")
@@ -1228,6 +1233,8 @@ pub fn on_extras_frame(game: &mut Game<'_>) {
             ..
         } = &mut *rt;
 
+        // A data pack's Nether may have no roof at all in places (Amplified Nether, Incendium).
+        let open_roof = has_ceiling || cave_y >= min_y + game.world.shape.logical_height - 2;
         // First scan any unloaded/edited chunks right around player, then work radially outward.
         for &(cx, cz) in chunk_queue.iter() {
             if start.elapsed().as_micros() >= budget_us {
@@ -1249,6 +1256,7 @@ pub fn on_extras_frame(game: &mut Game<'_>) {
                     max_y,
                     realistic_colors,
                     has_ceiling,
+                    game.world.shape.logical_height,
                 );
                 let rescan = scanned_chunk_ptrs.insert((cx, cz), ptr) == Some(TOUCHED_PTR);
                 scanned_batch.push((cx, cz, cells, rescan));
@@ -1268,6 +1276,7 @@ pub fn on_extras_frame(game: &mut Game<'_>) {
                     min_y,
                     max_y,
                     cave_y,
+                    open_roof,
                 );
                 cave_scanned_ptrs.insert((cx, cz), (ptr, cave_y));
                 cave_batch.push((cx, cz, cells));
