@@ -342,7 +342,7 @@ impl Hooks for Mod {
                 .context(KeyConflictContext::InGame),
         );
         registrar.register_key_mapping(
-            KeyRegistration::new("new_waypoint", "key.keyboard.b")
+            KeyRegistration::new("new_waypoint", "key.keyboard.j")
                 .label("key.eternity_world_map.new_waypoint")
                 .category("key.category.eternity_world_map")
                 .context(KeyConflictContext::InGame),

@@ -19,14 +19,14 @@ Zero-overhead native minimap, persistent fullscreen World Map, Cave Mode, 2.5D m
 - **2.5D Mob & Player Radar**
   - Compact entity diamonds by default; hold `Tab` to show crisp vanilla-accurate multi-layer mob heads (`3D` snouts, beaks, noses, ears, horns, emissive eye overlays, and baby texture sizing) and player skins.
 - **Waypoints**
-  - Click any coordinate on the World Map (`M`) or press `B` to create named color-coded waypoints with in-world 3D beams, minimap rim clamping, and optional automatic Death waypoints.
+  - Click any coordinate on the World Map (`M`) or press `J` to create named color-coded waypoints with in-world 3D beams, minimap rim clamping, and optional automatic Death waypoints.
 
 ## Controls
 
 | Key | Action |
 | --- | --- |
 | **M** | Open / close fullscreen World Map |
-| **B** | Create waypoint at player position |
+| **J** | Create waypoint at player position |
 | **+** / **-** | Zoom minimap in / out |
 | **H** | Show / hide minimap |
 | **C** | Cycle Cave Mode (`Auto` / `Manual` / `Off`) |
