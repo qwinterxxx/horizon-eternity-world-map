@@ -5,6 +5,8 @@ pub enum EntityCategory {
     Mob = 0,
     Player = 1,
     Vehicle = 2,
+    /// Item lying on the ground (`game.dropped`).
+    Item = 3,
 }
 
 #[derive(Clone, Debug)]

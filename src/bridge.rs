@@ -980,6 +980,25 @@ pub fn on_extras_frame(game: &mut Game<'_>) {
                 });
             }
         }
+        // Items lying on the ground (the list only holds live items).
+        for item in &game.dropped {
+            let pos = item.position;
+            let dx = pos.x - px;
+            let dz = pos.z - pz;
+            if dx * dx + dz * dz <= max_rad_sq {
+                entities_snap.push(RadarEntity {
+                    x: pos.x,
+                    z: pos.z,
+                    yaw_deg: 0.0,
+                    category: EntityCategory::Item,
+                    texture_key: String::new(),
+                    species_key: String::new(),
+                    display_name: String::new(),
+                    uuid: 0,
+                    is_local: false,
+                });
+            }
+        }
     }
 
     let world_map_key = game
@@ -1054,6 +1073,7 @@ pub fn on_extras_frame(game: &mut Game<'_>) {
         st.update_auto_cave_state(under_roof, py);
         st.player.tab_held = tab_held;
         st.player.dead = is_dead;
+        entities_snap.retain(|e| st.config.radar_allows(e.category));
         st.entities = entities_snap;
 
         if st.map.open && st.map.follow_player && valid_player {
@@ -2137,6 +2157,9 @@ fn draw_entity_marker(
             EntityCategory::Vehicle => {
                 draw_diamond(batch, atlas, sx, sy, 1.35 * radius_scale, 0xFFB855FF, 0xFF141414);
             }
+            EntityCategory::Item => {
+                draw_diamond(batch, atlas, sx, sy, 1.15 * radius_scale, ITEM_COLOR, 0xFF141414);
+            }
         }
         return;
     }
@@ -2281,8 +2304,14 @@ fn draw_entity_marker(
         EntityCategory::Vehicle => {
             draw_diamond(batch, atlas, sx, sy, 1.45 * radius_scale, 0xFFB855FF, 0xFF141414);
         }
+        EntityCategory::Item => {
+            draw_diamond(batch, atlas, sx, sy, 1.25 * radius_scale, ITEM_COLOR, 0xFF141414);
+        }
     }
 }
+
+/// Cyan diamonds for items lying on the ground.
+const ITEM_COLOR: u32 = 0xFF33E0F0;
 
 fn draw_world_waypoints(st: &mod_eternity_world_map::state::EternityMapState, atlas: &HudAtlas, batch: &mut HudBatch) {
     let cam = [
@@ -3783,7 +3812,7 @@ fn draw_active_panel(
         }
         ActivePanel::Settings => {
             let sw = 236.0f32.min(layout.screen_w - 14.0);
-            let sh = 222.0f32.min(layout.screen_h - 14.0);
+            let sh = 254.0f32.min(layout.screen_h - 14.0);
             let sx = (layout.screen_w - sw) * 0.5;
             let sy = (layout.screen_h - sh) * 0.5;
             batch.fill(atlas, sx, sy, sw, sh, hud_color(0xF0181818));
@@ -3875,6 +3904,16 @@ fn draw_active_panel(
                     format!("Метки на карте: {}", if st.config.show_waypoints_on_map { "Вкл" } else { "Выкл" })
                 } else {
                     format!("Map Waypoints: {}", if st.config.show_waypoints_on_map { "ON" } else { "OFF" })
+                },
+                if ru {
+                    format!("Транспорт: {}", if st.config.show_vehicles { "Вкл" } else { "Выкл" })
+                } else {
+                    format!("Vehicles (boats, carts): {}", if st.config.show_vehicles { "ON" } else { "OFF" })
+                },
+                if ru {
+                    format!("Предметы на земле: {}", if st.config.show_items { "Вкл" } else { "Выкл" })
+                } else {
+                    format!("Ground Items: {}", if st.config.show_items { "ON" } else { "OFF" })
                 },
             ];
             for (idx, txt) in rows.iter().enumerate() {
