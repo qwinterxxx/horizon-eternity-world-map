@@ -957,6 +957,7 @@ mod tests {
         .expect("cave floor");
         assert_eq!(hit.0, 50);
         assert_eq!(hit.1.rgb, [80, 80, 90]);
+
     }
 
     #[test]
@@ -977,6 +978,14 @@ mod tests {
         }; 256];
         store.put_surface_chunk(0, 0, &chunk);
         store.put_surface_chunk(100, 100, &chunk);
+        // A rescan that finds the same surface is told apart from an edited one, on both axes.
+        assert!(store.surface_chunk_is(0, 0, &chunk));
+        let mut edited = chunk;
+        edited[2 * 16 + 5].height += 1;
+        assert!(!store.surface_chunk_is(0, 0, &edited));
+        store.put_surface_chunk(-1, -3, &edited);
+        assert!(store.surface_chunk_is(-1, -3, &edited));
+        assert_eq!(store.get_column(-16 + 5, -48 + 2), Some(edited[2 * 16 + 5]));
 
         let mut budget = 10usize;
         let uv1 = store
@@ -1198,6 +1207,10 @@ mod tests {
             }
             fn stat(&self, _: &ConfigPath) -> Result<Option<ConfigStat>, ConfigFileError> {
                 Ok(None)
+            }
+            fn delete(&self, file: &ConfigPath) -> Result<(), ConfigFileError> {
+                let removed = self.files.lock().unwrap().remove(file.as_str());
+                removed.map(|_| ()).ok_or(ConfigFileError::NotFound)
             }
         }
 

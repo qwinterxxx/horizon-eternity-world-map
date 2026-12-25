@@ -1,4 +1,4 @@
-fn on_hud_layers(game: &mut Game<'_>, mut batch: HudBatch) -> HudBatch {
-    crate::game::eternity_world_map_bridge::on_hud_layers(game, &mut batch);
-    batch
+fn on_hud_layers(done: (), game: &mut Game<'_>, batch: &mut HudBatch) {
+    crate::game::eternity_world_map_bridge::on_hud_layers(game, batch);
+    done
 }

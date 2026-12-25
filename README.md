@@ -2,7 +2,7 @@
 
 ![Eternity world map icon](icon.png)
 
-Zero-overhead native minimap, persistent fullscreen World Map, Cave Mode, 2.5D mob head radar, and interactive 3D/radar waypoints built from scratch in Rust for [Horizon](https://github.com/horizon-rust/horizon) (Minecraft `26.3`).
+Zero-overhead native minimap, persistent fullscreen World Map, Cave Mode, 2.5D mob head radar, and interactive 3D/radar waypoints built from scratch in Rust for [Horizon](https://github.com/horizon-rust/horizon) (Minecraft `26.4.1`).
 
 ## Features
 
@@ -36,7 +36,7 @@ All bindings can be changed in **Options > Controls**. Settings are available bo
 
 ## Compatibility
 
-- Pinned to Horizon Nightly `2026-11-20` (`0a875da91dbb0fdcb7ba8c42c11341aa229af51a`) and `horizon-mixins` `e59da9094f0c2fdda6c627fe9eff22dec6a906f0`.
+- Pinned to Horizon Nightly `2026-12-25` (`0342a42bd8279d6d5ba4b06ef6f3271b797f5667`) and `horizon-mixins` `4b21053b491513f3991272cca1898e39889de06c`.
 
 ## Build & Verify
 

@@ -574,6 +574,14 @@ impl TerrainStore {
         }
     }
 
+    /// Whether the stored surface of chunk `(cx, cz)` is exactly `cells`.
+    pub fn surface_chunk_is(&self, cx: i32, cz: i32, cells: &[ColumnCell; 256]) -> bool {
+        cells.iter().enumerate().all(|(i, cell)| {
+            let i = i as i32;
+            self.get_column(cx * 16 + (i & 15), cz * 16 + (i >> 4)) == Some(*cell)
+        })
+    }
+
     /// Record scanned 16x16 surface chunk and mark affected GPU tiles dirty across mip pyramid.
     pub fn put_surface_chunk(&mut self, cx: i32, cz: i32, cells: &[ColumnCell; 256]) {
         let rx = floor_div(cx, 32);

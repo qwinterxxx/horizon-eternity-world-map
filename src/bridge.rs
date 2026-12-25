@@ -31,10 +31,10 @@ use mod_eternity_world_map::ui_math::{
 use mod_eternity_world_map::waypoints::{
     PALETTE, clamp_to_circle, clamp_to_square, contrast_fg, project_world_point,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 struct PreloadJob {
     cancel: Arc<AtomicBool>,
@@ -47,6 +47,12 @@ struct BridgeRuntime {
     block_looks: Vec<BlockLook>,
     scanned_chunk_ptrs: HashMap<(i32, i32), usize>,
     cave_scanned_ptrs: HashMap<(i32, i32), (usize, i32)>,
+    /// `ChunkMap::touch_cursor` as of the last frame. The engine edits a loaded column in place,
+    /// so its address alone no longer tells a changed column from the one last scanned.
+    touch_cursor: Option<(u64, u64)>,
+    /// Columns written since they were last scanned, waiting for the next rescan pass.
+    touched_chunks: HashSet<(i32, i32)>,
+    touched_applied: Instant,
     chunk_queue: Vec<(i32, i32)>,
     chunk_queue_player: (i32, i32),
     chunk_queue_len: usize,
@@ -60,6 +66,13 @@ struct BridgeRuntime {
     russian_ui: bool,
 }
 
+/// Edited columns are rescanned at most this often: light and block writes touch the same
+/// column many times a second.
+const TOUCHED_RESCAN: Duration = Duration::from_millis(250);
+
+/// Stands for the address of a column written to since its scan (no `Arc` points at 0).
+const TOUCHED_PTR: usize = 0;
+
 impl BridgeRuntime {
     fn new() -> Self {
         Self {
@@ -67,6 +80,9 @@ impl BridgeRuntime {
             block_looks: Vec::new(),
             scanned_chunk_ptrs: HashMap::new(),
             cave_scanned_ptrs: HashMap::new(),
+            touch_cursor: None,
+            touched_chunks: HashSet::new(),
+            touched_applied: Instant::now(),
             chunk_queue: Vec::new(),
             chunk_queue_player: (i32::MAX, i32::MAX),
             chunk_queue_len: usize::MAX,
@@ -986,8 +1002,7 @@ pub fn on_extras_frame(game: &mut Game<'_>) {
             st.map.center_x = px;
             st.map.center_z = pz;
         }
-        st.cursor_x = game.cursor.0;
-        st.cursor_y = game.cursor.1;
+        (st.cursor_x, st.cursor_y) = game.cursor.input();
 
         st.process_world_map_events(gui_w, gui_h);
 
@@ -1132,6 +1147,35 @@ pub fn on_extras_frame(game: &mut Game<'_>) {
         let p_cx = floor_div(px.floor() as i32, 16);
         let p_cz = floor_div(pz.floor() as i32, 16);
 
+        // Forget the columns the engine wrote to since the last frame, so they are scanned again.
+        let cursor = game.world.chunks.touch_cursor();
+        if rt.touch_cursor != Some(cursor) {
+            match rt
+                .touch_cursor
+                .and_then(|since| game.world.chunks.touched_since(since))
+            {
+                Some(keys) => rt.touched_chunks.extend(keys.copied()),
+                // Another level's map, or more writes than the engine remembers.
+                None => {
+                    rt.scanned_chunk_ptrs.clear();
+                    rt.cave_scanned_ptrs.clear();
+                    rt.touched_chunks.clear();
+                }
+            }
+            rt.touch_cursor = Some(cursor);
+        }
+        if !rt.touched_chunks.is_empty() && rt.touched_applied.elapsed() >= TOUCHED_RESCAN {
+            rt.touched_applied = Instant::now();
+            for key in std::mem::take(&mut rt.touched_chunks) {
+                if let Some(scanned) = rt.scanned_chunk_ptrs.get_mut(&key) {
+                    *scanned = TOUCHED_PTR;
+                }
+                if let Some((scanned, _)) = rt.cave_scanned_ptrs.get_mut(&key) {
+                    *scanned = TOUCHED_PTR;
+                }
+            }
+        }
+
         let cave_behind = cave_active
             && game
                 .world
@@ -1169,7 +1213,9 @@ pub fn on_extras_frame(game: &mut Game<'_>) {
             }
         }
 
-        let mut scanned_batch: Vec<(i32, i32, [ColumnCell; 256])> = Vec::new();
+        // The flag marks a rescan after a write, most of which (light, blocks underground) leave
+        // the surface as it was.
+        let mut scanned_batch: Vec<(i32, i32, [ColumnCell; 256], bool)> = Vec::new();
         let mut cave_batch: Vec<(i32, i32, [ColumnCell; 256])> = Vec::new();
         let mut biomes_dirty = false;
 
@@ -1204,8 +1250,8 @@ pub fn on_extras_frame(game: &mut Game<'_>) {
                     realistic_colors,
                     has_ceiling,
                 );
-                scanned_chunk_ptrs.insert((cx, cz), ptr);
-                scanned_batch.push((cx, cz, cells));
+                let rescan = scanned_chunk_ptrs.insert((cx, cz), ptr) == Some(TOUCHED_PTR);
+                scanned_batch.push((cx, cz, cells, rescan));
             }
             if cave_active
                 && (cx - p_cx).abs() <= 16
@@ -1235,8 +1281,11 @@ pub fn on_extras_frame(game: &mut Game<'_>) {
                 st.terrain.biomes = rt.biome_cache.clone();
                 st.biomes_dirty = true;
             }
-            for (cx, cz, cells) in scanned_batch {
-                st.terrain.put_surface_chunk(cx, cz, &cells);
+            for (cx, cz, cells, rescan) in scanned_batch {
+                // Nothing to upload or to save again when the rescan found the same surface.
+                if !rescan || !st.terrain.surface_chunk_is(cx, cz, &cells) {
+                    st.terrain.put_surface_chunk(cx, cz, &cells);
+                }
             }
             for (cx, cz, cells) in cave_batch {
                 st.terrain.put_cave_chunk(cx, cz, cave_y, cells);
@@ -1381,6 +1430,7 @@ fn draw_circle_fan(batch: &mut HudBatch, atlas: &HudAtlas, cx: f32, cy: f32, r: 
         color: col,
         depth: 0.0,
         glint_uv: [0.0, 0.0],
+        cit_tint: u32::MAX,
         text: 0,
     };
     for i in 0..N {
@@ -1393,6 +1443,7 @@ fn draw_circle_fan(batch: &mut HudBatch, atlas: &HudAtlas, cx: f32, cy: f32, r: 
             color: col,
             depth: 0.0,
             glint_uv: [0.0, 0.0],
+            cit_tint: u32::MAX,
             text: 0,
         });
         batch.vertices.push(HudVertex {
@@ -1401,6 +1452,7 @@ fn draw_circle_fan(batch: &mut HudBatch, atlas: &HudAtlas, cx: f32, cy: f32, r: 
             color: col,
             depth: 0.0,
             glint_uv: [0.0, 0.0],
+            cit_tint: u32::MAX,
             text: 0,
         });
     }
@@ -2332,6 +2384,7 @@ fn draw_minimap(
                 color: c_white,
                 depth: 0.0,
                 glint_uv: [0.0, 0.0],
+                cit_tint: u32::MAX,
                 text: 0,
             };
             for i in 1..verts.len() - 1 {
@@ -2342,6 +2395,7 @@ fn draw_minimap(
                     color: c_white,
                     depth: 0.0,
                     glint_uv: [0.0, 0.0],
+                    cit_tint: u32::MAX,
                     text: 0,
                 });
                 batch.vertices.push(HudVertex {
@@ -2350,6 +2404,7 @@ fn draw_minimap(
                     color: c_white,
                     depth: 0.0,
                     glint_uv: [0.0, 0.0],
+                    cit_tint: u32::MAX,
                     text: 0,
                 });
             }
