@@ -308,6 +308,57 @@ fn intern_biome_id(
     id
 }
 
+/// One chunk to draw, on the cave layer or on the surface.
+#[derive(Clone, Copy)]
+struct ScanJob<'a> {
+    chunk: &'a horizon_client::chunk::Chunk,
+    cx: i32,
+    cz: i32,
+    ptr: usize,
+    cave: bool,
+}
+
+type ScanResult = (
+    mod_eternity_world_map::atlas_cache::BiomeTable,
+    Vec<(usize, [ColumnCell; 256])>,
+);
+
+/// Runs `scan` over `jobs`, in order, until `budget` is spent; the first job always runs.
+/// Few jobs stay on this thread, more are shared with up to three helpers.
+fn run_scans<'a>(
+    jobs: &[ScanJob<'a>],
+    budget: Duration,
+    scan: impl Fn(&ScanJob<'a>, &mut mod_eternity_world_map::atlas_cache::BiomeTable) -> [ColumnCell; 256] + Sync,
+) -> Vec<ScanResult> {
+    if jobs.is_empty() {
+        return Vec::new();
+    }
+    let start = Instant::now();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let work = || {
+        let mut out = ScanResult::default();
+        loop {
+            let index = next.fetch_add(1, Ordering::Relaxed);
+            if index >= jobs.len() || (index > 0 && start.elapsed() >= budget) {
+                return out;
+            }
+            let cells = scan(&jobs[index], &mut out.0);
+            out.1.push((index, cells));
+        }
+    };
+    let helpers = if jobs.len() < 4 {
+        0
+    } else {
+        std::thread::available_parallelism().map_or(0, |n| (n.get() / 2).saturating_sub(1).min(3))
+    };
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..helpers).map(|_| scope.spawn(&work)).collect();
+        let mut all = vec![work()];
+        all.extend(handles.into_iter().filter_map(|h| h.join().ok()));
+        all
+    })
+}
+
 fn scan_chunk_surface(
     chunk: &horizon_client::chunk::Chunk,
     looks: &[BlockLook],
@@ -1064,7 +1115,12 @@ pub fn on_extras_frame(game: &mut Game<'_>) {
             st.terrain.last_cave_y = cy;
             st.terrain.last_cave_active = true;
             st.terrain
-                .prune_stale_cave_chunks(cy, |cx, cz| game.world.chunks.contains_key(&(cx, cz)));
+                .prune_stale_cave_chunks(cy, |cx, cz| {
+                    // Under a ceiling (Nether) every chunk has a cave picture: keep those flown over.
+                    let near = (cx - floor_div(px.floor() as i32, 16)).abs() <= 48
+                        && (cz - floor_div(pz.floor() as i32, 16)).abs() <= 48;
+                    (game.world.shape.has_ceiling && near) || game.world.chunks.contains_key(&(cx, cz))
+                });
         } else if !ca {
             st.terrain.last_cave_active = false;
         }
@@ -1181,19 +1237,6 @@ pub fn on_extras_frame(game: &mut Game<'_>) {
             }
         }
 
-        let cave_behind = cave_active
-            && game
-                .world
-                .chunks
-                .get(&(p_cx, p_cz))
-                .is_some_and(|ch| rt.cave_scanned_ptrs.get(&(p_cx, p_cz)) != Some(&(Arc::as_ptr(ch) as usize, cave_y)));
-        let budget_us = if force_rescan || map_open || cave_behind {
-            1800
-        } else {
-            450
-        };
-        let start = Instant::now();
-
         let rebuild_queue = force_rescan
             || rt.chunk_queue_len != game.world.chunks.len()
             || rt.chunk_queue_player != (p_cx, p_cz)
@@ -1233,53 +1276,68 @@ pub fn on_extras_frame(game: &mut Game<'_>) {
             ..
         } = &mut *rt;
 
-        // A data pack's Nether may have no roof at all in places (Amplified Nether, Incendium).
-        let open_roof = has_ceiling || cave_y >= min_y + game.world.shape.logical_height - 2;
-        // First scan any unloaded/edited chunks right around player, then work radially outward.
+        // Chunks the shown layer never drew come first, then the ones to refresh, then the hidden
+        // layer; nearest first in each group.
+        let mut jobs: [Vec<ScanJob<'_>>; 3] = Default::default();
         for &(cx, cz) in chunk_queue.iter() {
-            if start.elapsed().as_micros() >= budget_us {
-                break;
-            }
             let Some(chunk) = game.world.chunks.get(&(cx, cz)) else {
                 continue;
             };
             let ptr = Arc::as_ptr(chunk) as usize;
-            if scanned_chunk_ptrs.get(&(cx, cz)) != Some(&ptr) {
-                let cells = scan_chunk_surface(
-                    chunk,
-                    block_looks,
-                    eng_biomes,
-                    biome_cache,
-                    &mut biomes_dirty,
-                    air_id,
-                    min_y,
-                    max_y,
-                    realistic_colors,
-                    has_ceiling,
-                    game.world.shape.logical_height,
-                );
-                let rescan = scanned_chunk_ptrs.insert((cx, cz), ptr) == Some(TOUCHED_PTR);
-                scanned_batch.push((cx, cz, cells, rescan));
+            let job = |cave| ScanJob { chunk: &**chunk, cx, cz, ptr, cave };
+            let surface = scanned_chunk_ptrs.get(&(cx, cz));
+            if surface != Some(&ptr) {
+                let rank = if cave_active { 2 } else { usize::from(surface.is_some()) };
+                jobs[rank].push(job(false));
             }
-            if cave_active
-                && (cx - p_cx).abs() <= 16
-                && (cz - p_cz).abs() <= 16
-                && cave_scanned_ptrs.get(&(cx, cz)) != Some(&(ptr, cave_y))
-            {
-                let cells = scan_chunk_cave(
-                    chunk,
-                    block_looks,
-                    eng_biomes,
-                    biome_cache,
-                    &mut biomes_dirty,
-                    air_id,
-                    min_y,
-                    max_y,
-                    cave_y,
-                    open_roof,
-                );
-                cave_scanned_ptrs.insert((cx, cz), (ptr, cave_y));
-                cave_batch.push((cx, cz, cells));
+            if cave_active && (cx - p_cx).abs() <= 16 && (cz - p_cz).abs() <= 16 {
+                let cave = cave_scanned_ptrs.get(&(cx, cz));
+                if cave != Some(&(ptr, cave_y)) {
+                    jobs[usize::from(cave.is_some())].push(job(true));
+                }
+            }
+        }
+        let budget = Duration::from_micros(if force_rescan || map_open || !jobs[0].is_empty() {
+            1800
+        } else {
+            450
+        });
+        let jobs = jobs.concat();
+        let looks: &[BlockLook] = block_looks;
+        // A data pack's Nether may have no roof at all in places (Amplified Nether, Incendium).
+        let open_roof = has_ceiling || cave_y >= min_y + game.world.shape.logical_height - 2;
+        let results = run_scans(&jobs, budget, |job, table| {
+            let mut dirty = false;
+            if job.cave {
+                scan_chunk_cave(job.chunk, looks, eng_biomes, table, &mut dirty, air_id, min_y, max_y, cave_y, open_roof)
+            } else {
+                scan_chunk_surface(
+                    job.chunk, looks, eng_biomes, table, &mut dirty, air_id, min_y, max_y, realistic_colors, has_ceiling,
+                    game.world.shape.logical_height,
+                )
+            }
+        });
+        for (table, cells) in results {
+            // Each thread numbered the biomes it met on its own: back to the world's numbers.
+            let ids: Vec<u16> = (0..table.len() as u16)
+                .map(|id| {
+                    let name = table.name(id).unwrap_or("minecraft:plains");
+                    biomes_dirty |= biome_cache.lookup_id(name).is_none();
+                    biome_cache.intern(name)
+                })
+                .collect();
+            for (index, mut cells) in cells {
+                for cell in cells.iter_mut().filter(|c| c.is_explored()) {
+                    cell.biome = ids.get(usize::from(cell.biome)).copied().unwrap_or(0);
+                }
+                let ScanJob { cx, cz, ptr, cave, .. } = jobs[index];
+                if cave {
+                    cave_scanned_ptrs.insert((cx, cz), (ptr, cave_y));
+                    cave_batch.push((cx, cz, cells));
+                } else {
+                    let rescan = scanned_chunk_ptrs.insert((cx, cz), ptr) == Some(TOUCHED_PTR);
+                    scanned_batch.push((cx, cz, cells, rescan));
+                }
             }
         }
 
