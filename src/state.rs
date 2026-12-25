@@ -50,6 +50,10 @@ pub struct ModConfig {
     pub realistic_colors: bool,
     pub show_waypoints_on_map: bool,
     pub show_entities_on_map: bool,
+    /// Boats and minecarts on the radar (purple diamonds). Off by default.
+    pub show_vehicles: bool,
+    /// Items lying on the ground (cyan diamonds). On by default.
+    pub show_items: bool,
     pub russian_lang: bool,
 }
 
@@ -72,12 +76,23 @@ impl Default for ModConfig {
             realistic_colors: true,
             show_waypoints_on_map: true,
             show_entities_on_map: true,
+            show_vehicles: false,
+            show_items: true,
             russian_lang: false,
         }
     }
 }
 
 impl ModConfig {
+    /// Whether a radar entity of this category is kept.
+    pub fn radar_allows(&self, category: crate::entities::EntityCategory) -> bool {
+        match category {
+            crate::entities::EntityCategory::Vehicle => self.show_vehicles,
+            crate::entities::EntityCategory::Item => self.show_items,
+            _ => true,
+        }
+    }
+
     pub fn encode(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(32);
         out.extend_from_slice(b"ETWMCFG1");
@@ -90,7 +105,11 @@ impl ModConfig {
             | (u16::from(self.realistic_colors) << 6)
             | (u16::from(self.show_waypoints_on_map) << 7)
             | (u16::from(self.show_entities_on_map) << 8)
-            | ((self.shape as u16) << 9);
+            | ((self.shape as u16) << 9)
+            // Bit 10 = vehicles shown, bit 11 = items HIDDEN
+            // (so that a config saved before them decodes to: vehicles hidden, items shown).
+            | (u16::from(self.show_vehicles) << 10)
+            | (u16::from(!self.show_items) << 11);
         out.extend_from_slice(&flags.to_le_bytes());
         out.push(self.corner as u8);
         out.push(self.cave_mode as u8);
@@ -143,6 +162,8 @@ impl ModConfig {
             minimap_size,
             minimap_zoom,
             cave_y,
+            show_vehicles: (flags & (1 << 10)) != 0,
+            show_items: (flags & (1 << 11)) == 0,
             russian_lang: false,
         })
     }
@@ -1075,7 +1096,7 @@ impl EternityMapState {
             }
             ActivePanel::Settings => {
                 let sw = 236.0f32.min(layout.screen_w - 14.0);
-                let sh = 222.0f32.min(layout.screen_h - 14.0);
+                let sh = 254.0f32.min(layout.screen_h - 14.0);
                 let sx = (layout.screen_w - sw) * 0.5;
                 let sy = (layout.screen_h - sh) * 0.5;
                 let panel = UiRect { x: sx, y: sy, w: sw, h: sh };
@@ -1123,7 +1144,7 @@ impl EternityMapState {
                 }
                 // Toggle rows starting at sy + 90, step 15.5px (fits cleanly on 720p too!)
                 let toggles_y0 = sy + 90.0;
-                for row in 0..8 {
+                for row in 0..10 {
                     let r = UiRect { x: sx + 12.0, y: toggles_y0 + (row as f32) * 15.5, w: sw - 24.0, h: 14.0 };
                     if r.contains(x, y) {
                         match row {
@@ -1147,6 +1168,8 @@ impl EternityMapState {
                             5 => self.config.show_waypoints_3d = !self.config.show_waypoints_3d,
                             6 => self.config.auto_death_waypoint = !self.config.auto_death_waypoint,
                             7 => self.config.show_waypoints_on_map = !self.config.show_waypoints_on_map,
+                            8 => self.config.show_vehicles = !self.config.show_vehicles,
+                            9 => self.config.show_items = !self.config.show_items,
                             _ => {}
                         }
                         self.config_dirty = true;

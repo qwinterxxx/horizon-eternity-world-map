@@ -24,6 +24,7 @@
   "config.eternity_world_map.cave_mode.off": "Выкл",
   "config.eternity_world_map.cave_mode.manual": "Вручную (Y)",
   "config.eternity_world_map.cave_y": "Высота среза пещер (Y)",
+  "config.eternity_world_map.cave_depth": "Глубина пещер (блоки породы, 0 = все слои)",
   "config.eternity_world_map.entities": "Радар сущностей",
   "config.eternity_world_map.waypoints_3d": "3D метки в мире",
   "config.eternity_world_map.death_waypoint": "Метка смерти",

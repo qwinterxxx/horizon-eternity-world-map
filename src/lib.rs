@@ -9,7 +9,7 @@ pub mod ui_math;
 pub mod waypoints;
 
 use crate::atlas_cache::{BiomeTable, RegionBuffer, floor_div};
-use crate::state::{ModAction, ModConfig, UiEvent, state};
+use crate::state::{ModAction, ModConfig, PendingCommand, UiEvent, state};
 use crate::terrain::CaveMode;
 use crate::ui_math::{MinimapCorner, MinimapShape};
 use crate::waypoints::{decode_waypoints, encode_waypoints};
@@ -225,6 +225,9 @@ fn sync_settings_from_host(host: &dyn ClientHost, cfg: &mut ModConfig) {
     if let Some(v) = host.setting_f64("cave_y") {
         cfg.cave_y = (v.round() as i32).clamp(-64, 320);
     }
+    if let Some(v) = host.setting_f64("cave_depth") {
+        terrain::CAVE_MAX_ROCK.store((v.round() as i32).clamp(0, 64), std::sync::atomic::Ordering::Relaxed);
+    }
     if let Some(v) = host.setting_bool("entities") {
         cfg.show_entities = v;
     }
@@ -309,6 +312,15 @@ impl Hooks for Mod {
             1.0,
             40.0,
         ));
+        // 0 = no limit, every layer shows.
+        let _ = registrar.register_setting(SettingSpec::range(
+            "cave_depth",
+            "config.eternity_world_map.cave_depth",
+            0.0,
+            64.0,
+            1.0,
+            terrain::DEFAULT_CAVE_MAX_ROCK as f64,
+        ));
         let _ = registrar.register_setting(SettingSpec::toggle(
             "entities",
             "config.eternity_world_map.entities",
@@ -342,7 +354,7 @@ impl Hooks for Mod {
                 .context(KeyConflictContext::InGame),
         );
         registrar.register_key_mapping(
-            KeyRegistration::new("new_waypoint", "key.keyboard.b")
+            KeyRegistration::new("new_waypoint", "key.keyboard.j")
                 .label("key.eternity_world_map.new_waypoint")
                 .category("key.category.eternity_world_map")
                 .context(KeyConflictContext::InGame),
@@ -378,11 +390,16 @@ impl Hooks for Mod {
             return;
         }
         let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
+        let depth = || terrain::CAVE_MAX_ROCK.load(std::sync::atomic::Ordering::Relaxed);
         let prev_cave = (st.config.cave_mode, st.config.cave_y);
+        let prev_depth = depth();
         sync_settings_from_host(host, &mut st.config);
         let _ = event.key;
         if (st.config.cave_mode, st.config.cave_y) != prev_cave {
             st.terrain.invalidate_cave_tiles();
+        }
+        if depth() != prev_depth {
+            st.commands.push_back(PendingCommand::ForceRescanLoaded);
         }
         st.config_dirty = true;
     }
@@ -951,12 +968,20 @@ mod tests {
         };
         looks[2] = BlockLook { rgb: [80, 80, 90], ..looks[1] };
 
-        let hit = scan_cave_column(0, 80, 120, |y| {
+        let hit = scan_cave_column(0, 80, 120, 0, |y| {
             if y >= 65 { 1 } else if y > 50 { 0 } else { 2 }
         }, &looks)
         .expect("cave floor");
         assert_eq!(hit.0, 50);
         assert_eq!(hit.1.rgb, [80, 80, 90]);
+
+        // 16 blocks of rock before the air: past a limit of 12 that is another floor, so rock.
+        let column = |y: i32| if y >= 65 { 1 } else if y > 50 { 0 } else { 2 };
+        let wall = scan_cave_column(0, 80, 120, 12, column, &looks).expect("rock");
+        assert_eq!((wall.0, wall.1.transparent), (80, true));
+        assert_eq!(scan_cave_column(0, 80, 120, 16, column, &looks).unwrap().0, 50);
+        // A slice through open air sees its floor, however deep.
+        assert_eq!(scan_cave_column(0, 64, 120, 2, column, &looks).unwrap().0, 50);
     }
 
     #[test]
@@ -977,6 +1002,14 @@ mod tests {
         }; 256];
         store.put_surface_chunk(0, 0, &chunk);
         store.put_surface_chunk(100, 100, &chunk);
+        // A rescan that finds the same surface is told apart from an edited one, on both axes.
+        assert!(store.surface_chunk_is(0, 0, &chunk));
+        let mut edited = chunk;
+        edited[2 * 16 + 5].height += 1;
+        assert!(!store.surface_chunk_is(0, 0, &edited));
+        store.put_surface_chunk(-1, -3, &edited);
+        assert!(store.surface_chunk_is(-1, -3, &edited));
+        assert_eq!(store.get_column(-16 + 5, -48 + 2), Some(edited[2 * 16 + 5]));
 
         let mut budget = 10usize;
         let uv1 = store
@@ -1199,6 +1232,10 @@ mod tests {
             fn stat(&self, _: &ConfigPath) -> Result<Option<ConfigStat>, ConfigFileError> {
                 Ok(None)
             }
+            fn delete(&self, file: &ConfigPath) -> Result<(), ConfigFileError> {
+                let removed = self.files.lock().unwrap().remove(file.as_str());
+                removed.map(|_| ()).ok_or(ConfigFileError::NotFound)
+            }
         }
 
         // 1. Nether roof and lower Nether sanitize to distinct region layers.
@@ -1263,7 +1300,7 @@ mod tests {
 impl state::EternityMapState {
     #[cfg(test)]
     pub fn state_test_cycle() {
-        use crate::state::{ActivePanel, ModAction, PendingCommand, UiEvent};
+        use crate::state::{ActivePanel, ModAction, UiEvent};
         use crate::ui_math::{MapButtonId, MinimapShape, WorldMapLayout};
         let mut st = Self::new();
         st.player.valid = true;

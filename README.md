@@ -2,7 +2,7 @@
 
 ![Eternity world map icon](icon.png)
 
-Zero-overhead native minimap, persistent fullscreen World Map, Cave Mode, 2.5D mob head radar, and interactive 3D/radar waypoints built from scratch in Rust for [Horizon](https://github.com/horizon-rust/horizon) (Minecraft `26.3`).
+Zero-overhead native minimap, persistent fullscreen World Map, Cave Mode, 2.5D mob head radar, and interactive 3D/radar waypoints built from scratch in Rust for [Horizon](https://github.com/horizon-rust/horizon) (Minecraft `26.4.1`).
 
 ## Features
 
@@ -16,17 +16,18 @@ Zero-overhead native minimap, persistent fullscreen World Map, Cave Mode, 2.5D m
   - Chunk grid overlay, cursor biome & coordinate readout, and right-click context actions (`Teleport Here` sends a standard `/tp <x> <y> <z>` chat command when clicked, `Copy coords`, `Create waypoint`). All passive map, radar, and waypoint rendering stays client-side and read-only with zero external network access.
 - **Cave Mode**
   - Automatic surface/roof detection plus a World Map switcher (`Auto` / `Manual` / `Off` and Y-slice slider `-64..320`), filtering open sky above the cave ceiling so surface terrain never bleeds in.
+  - **Cave Depth** setting: how many blocks of rock to look through below the slice (default 12, `0` = every layer), so lower floors stay hidden.
 - **2.5D Mob & Player Radar**
   - Compact entity diamonds by default; hold `Tab` to show crisp vanilla-accurate multi-layer mob heads (`3D` snouts, beaks, noses, ears, horns, emissive eye overlays, and baby texture sizing) and player skins.
 - **Waypoints**
-  - Click any coordinate on the World Map (`M`) or press `B` to create named color-coded waypoints with in-world 3D beams, minimap rim clamping, and optional automatic Death waypoints.
+  - Click any coordinate on the World Map (`M`) or press `J` to create named color-coded waypoints with in-world 3D beams, minimap rim clamping, and optional automatic Death waypoints.
 
 ## Controls
 
 | Key | Action |
 | --- | --- |
 | **M** | Open / close fullscreen World Map |
-| **B** | Create waypoint at player position |
+| **J** | Create waypoint at player position |
 | **+** / **-** | Zoom minimap in / out |
 | **H** | Show / hide minimap |
 | **C** | Cycle Cave Mode (`Auto` / `Manual` / `Off`) |
@@ -36,7 +37,7 @@ All bindings can be changed in **Options > Controls**. Settings are available bo
 
 ## Compatibility
 
-- Pinned to Horizon Nightly `2026-11-20` (`0a875da91dbb0fdcb7ba8c42c11341aa229af51a`) and `horizon-mixins` `e59da9094f0c2fdda6c627fe9eff22dec6a906f0`.
+- Pinned to Horizon Nightly `2026-12-25` (`0342a42bd8279d6d5ba4b06ef6f3271b797f5667`) and `horizon-mixins` `4b21053b491513f3991272cca1898e39889de06c`.
 
 ## Build & Verify
 
